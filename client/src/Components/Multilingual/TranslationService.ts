@@ -7,13 +7,8 @@ interface TranslationResult {
  * Service to handle text translation using free translation APIs
  */
 class TranslationService {
-  // A list of free translation API endpoints that don't require authentication
-  private apiEndpoints = [
-    "https://api.mymemory.translated.net/get", // Free tier: 5000 chars/day
-    "https://api.funtranslations.com/translate/minion.json", // Fallback fun translator
-  ];
-
-  private currentEndpointIndex = 0;
+  // Free translation API that doesn't require authentication (free tier: 5000 chars/day)
+  private apiEndpoint = "https://api.mymemory.translated.net/get";
   private cache: Record<string, string> = {};
 
   /**
@@ -55,7 +50,7 @@ class TranslationService {
       console.log(`Translating from ${sourceLang} to ${targetLang}: "${text}"`);
 
       // MyMemory API
-      const apiUrl = `${this.apiEndpoints[0]}?q=${encodeURIComponent(
+      const apiUrl = `${this.apiEndpoint}?q=${encodeURIComponent(
         text
       )}&langpair=${sourceLang}|${targetLang}`;
 
@@ -67,36 +62,29 @@ class TranslationService {
 
       const data = await response.json();
 
-      let translatedText = "";
+      // MyMemory reports quota/limit problems in the JSON body (e.g. status 429
+      // with "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS..." as
+      // translatedText). Treat any non-200 status as a failure so that warning
+      // never shows up as a subtitle.
+      const status = Number(data?.responseStatus);
+      const translatedText: string | undefined =
+        data?.responseData?.translatedText;
 
-      if (data && data.responseData && data.responseData.translatedText) {
-        translatedText = data.responseData.translatedText;
-
-        // Cache the result
-        this.cache[cacheKey] = translatedText;
-      } else if (data && data.responseStatus && data.responseStatus !== 200) {
-        console.warn("Translation warning:", data.responseStatus);
-
-        // Try fallback if available
-        if (this.currentEndpointIndex < this.apiEndpoints.length - 1) {
-          this.currentEndpointIndex++;
-          return this.translate(text, sourceLang, targetLang);
-        }
+      if (status !== 200 || !translatedText) {
+        throw new Error(
+          `Translation API returned status ${data?.responseStatus}: ${
+            data?.responseDetails || translatedText || "no text"
+          }`
+        );
       }
 
-      return {
-        translatedText: translatedText,
-      };
+      // Cache the result
+      this.cache[cacheKey] = translatedText;
+
+      return { translatedText };
     } catch (error) {
       console.error("Translation error:", error);
-
-      // Try next endpoint if available
-      if (this.currentEndpointIndex < this.apiEndpoints.length - 1) {
-        this.currentEndpointIndex++;
-        return this.translate(text, sourceLang, targetLang);
-      }
-
-      // If all endpoints fail, use fallback
+      // Fall back to the phrase table, then to the original text
       return this.fallbackTranslate(text, sourceLang, targetLang);
     }
   }

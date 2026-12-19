@@ -4,7 +4,8 @@ const path = require('path');
 // Set storage engine
 const storage = multer.diskStorage({
     destination: function(req, file, cb) {
-        cb(null, 'uploads/');
+        // Absolute path so it matches the folder served by express.static, whatever the cwd
+        cb(null, path.join(__dirname, '../../uploads'));
     },
     filename: function(req, file, cb) {
         cb(null, `user-${req.user.id}-${Date.now()}${path.extname(file.originalname)}`);
@@ -14,7 +15,8 @@ const storage = multer.diskStorage({
 // Check file type
 const fileFilter = (req, file, cb) => {
     // Allowed file extensions
-    const allowedFileTypes = ['.jpg', '.jpeg', '.png', '.gif', '.svg'];
+    // SVG is excluded: it can carry JavaScript and is served from the API's own origin
+    const allowedFileTypes = ['.jpg', '.jpeg', '.png', '.gif'];
     const ext = path.extname(file.originalname).toLowerCase();
     
     // Allow images only

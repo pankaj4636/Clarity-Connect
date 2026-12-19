@@ -67,6 +67,18 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
   // For debugging
   const [debugMode, setDebugMode] = useState<boolean>(false);
 
+  // Latest translation request per subtitle id. Interim results are translated
+  // asynchronously and can resolve out of order; without this an older interim
+  // translation could overwrite the final one.
+  const latestTranslationRef = useRef<Record<string, number>>({});
+
+  // Refs so the speech recognition instance can read current values
+  // without being torn down and rebuilt on every state change
+  const isRecognitionEnabledRef = useRef(isRecognitionEnabled);
+  const isMicrophoneEnabledRef = useRef(isMicrophoneEnabled);
+  isRecognitionEnabledRef.current = isRecognitionEnabled;
+  isMicrophoneEnabledRef.current = isMicrophoneEnabled;
+
   // Track LiveKit microphone status
   useEffect(() => {
     if (!localParticipant) return;
@@ -140,16 +152,23 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
     async (transcript: TranscriptMessage) => {
       // Always translate if translation service is available
       if (translationService.current) {
+        const requestSeq =
+          (latestTranslationRef.current[transcript.id] || 0) + 1;
+        latestTranslationRef.current[transcript.id] = requestSeq;
+        const isStale = () =>
+          latestTranslationRef.current[transcript.id] !== requestSeq;
+
         try {
           const result = await translationService.current.translate(
             transcript.text,
             transcript.senderLanguage,
             preferredLanguage
           );
+          if (isStale()) return;
 
           const subtitleItem: SubtitleItem = {
             id: transcript.id,
-            speakerName: transcript.senderId,
+            speakerName: transcript.senderName,
             speakerLanguage:
               ISO6391.getName(transcript.senderLanguage) ||
               transcript.senderLanguage,
@@ -167,9 +186,10 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
           });
         } catch (error) {
           console.error("Translation error:", error);
+          if (isStale()) return;
           const subtitleItem: SubtitleItem = {
             id: transcript.id,
-            speakerName: transcript.senderId,
+            speakerName: transcript.senderName,
             speakerLanguage:
               ISO6391.getName(transcript.senderLanguage) ||
               transcript.senderLanguage,
@@ -260,7 +280,12 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
     };
   }, []);
 
-  // Initialize speech recognition
+  // Keep the latest result handler in a ref so the recognition instance
+  // doesn't need to be recreated whenever the handler changes
+  const handleSpeechResultRef = useRef(handleSpeechResult);
+  handleSpeechResultRef.current = handleSpeechResult;
+
+  // Initialize speech recognition (recreated only when the language changes)
   useEffect(() => {
     // Function to create a new speech recognition service
     const createSpeechRecognition = () => {
@@ -275,7 +300,8 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
           language: preferredLanguage,
           continuous: true,
           interimResults: true,
-          onResult: handleSpeechResult,
+          onResult: (text, isFinal) =>
+            handleSpeechResultRef.current(text, isFinal),
           onError: (error) => {
             console.error("Speech recognition error:", error);
           },
@@ -283,9 +309,14 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
       }
     };
 
-    // Create with a small delay to avoid DOM not ready issues
+    // Create with a small delay to avoid DOM not ready issues, then start it
+    // if it should be running. Previously a new instance created after a
+    // language change was never started, so subtitles stopped working.
     const initTimeout = setTimeout(() => {
       createSpeechRecognition();
+      if (isRecognitionEnabledRef.current && isMicrophoneEnabledRef.current) {
+        speechRecognition.current?.start();
+      }
     }, 500);
 
     return () => {
@@ -294,7 +325,7 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
         speechRecognition.current.stop();
       }
     };
-  }, [preferredLanguage, handleSpeechResult]);
+  }, [preferredLanguage]);
 
   // Start/stop speech recognition based on enabled state AND microphone state
   useEffect(() => {
@@ -365,7 +396,7 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
           const transcript: TranscriptMessage = {
             id: data.id,
             senderId: senderId,
-            senderName: senderId,
+            senderName: data.senderName || sender?.name || senderId,
             senderLanguage: data.language || "unknown",
             text: data.text,
             isFinal: data.isFinal,
@@ -422,11 +453,10 @@ const MultilingualSupport: React.FC<MultilingualSupportProps> = ({
 
   // Handle language change
   const handleLanguageChange = useCallback((language: string) => {
+    // The recognition effect recreates the instance for the new language.
+    // Don't also call setLanguage() on the old instance: its delayed restart
+    // would leave a second recognizer running in the old language.
     setPreferredLanguage(language);
-
-    if (speechRecognition.current) {
-      speechRecognition.current.setLanguage(language);
-    }
 
     // Clear current subtitles when language changes
     setSubtitles([]);

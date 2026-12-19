@@ -86,18 +86,18 @@ class SpeechRecognitionService {
           console.error("Speech recognition error:", event.error);
           this.options.onError(event.error);
 
-          // Mark as not listening on error
-          this.isListening = false;
-
-          // Restart if error is not fatal and we should still be listening
+          // Only permission/hardware errors are fatal. For everything else
+          // (e.g. "no-speech" after a few seconds of silence, "network"),
+          // keep isListening = true so onend restarts recognition.
+          // Previously isListening was set to false here unconditionally,
+          // so subtitles silently stopped after the first pause in speech.
           if (
-            event.error !== "no-speech" &&
-            event.error !== "aborted" &&
-            this.isListening
+            event.error === "not-allowed" ||
+            event.error === "service-not-allowed" ||
+            event.error === "audio-capture" ||
+            event.error === "language-not-supported"
           ) {
-            setTimeout(() => {
-              this.safeStart();
-            }, 1000);
+            this.isListening = false;
           }
         };
 

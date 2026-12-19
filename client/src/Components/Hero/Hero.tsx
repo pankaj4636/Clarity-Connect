@@ -31,15 +31,36 @@ export default function Hero() {
     router.push(`/room/${roomId}`);
   };
 
-  const handleCreateRoom = () => {
+  const handleCreateRoom = async () => {
     if (!isAuthenticated) {
       router.push("/Login?redirect=create");
       return;
     }
 
-    // Generate a random room ID (in a real app, this would be done on the server)
-    const newRoomId = Math.random().toString(36).substring(2, 10);
-    router.push(`/room/${newRoomId}?host=true`);
+    // Create the room on the server so it is registered with this user as host.
+    // Otherwise POST /api/room/end always returns 404 and "End meeting" never
+    // actually closes the LiveKit room.
+    try {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+      const response = await fetch(`${apiUrl}/api/room/create`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem("token")}`,
+        },
+      });
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Failed to create room");
+      }
+
+      router.push(`/room/${data.data.roomId}?host=true`);
+    } catch (error) {
+      console.error("Error creating room:", error);
+      alert(
+        error instanceof Error ? error.message : "Failed to create room"
+      );
+    }
   };
 
   return (

@@ -146,20 +146,21 @@ exports.createRoom = async (req, res) => {
 
     const roomId = uuidv4().substring(0, 8); // Generate a shorter room ID
 
-    // Store room information
-    activeRooms.set(roomId, {
-      id: roomId,
-      host: userId,
-      participants: [userId],
-      createdAt: new Date(),
-    });
-
     // Initialize LiveKit room (optional, as LiveKit creates rooms automatically)
     const roomService = new RoomServiceClient(LIVEKIT_URL, API_KEY, API_SECRET);
     await roomService.createRoom({
       name: roomId,
       emptyTimeout: 60 * 10, // 10 minutes
       maxParticipants: 100,
+    });
+
+    // Store room information only once LiveKit has accepted it,
+    // so a failed create doesn't leave a ghost room behind
+    activeRooms.set(roomId, {
+      id: roomId,
+      host: userId,
+      participants: [userId],
+      createdAt: new Date(),
     });
 
     return res.status(201).json({
@@ -180,20 +181,16 @@ exports.createRoom = async (req, res) => {
  */
 exports.generateToken = async (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized",
-      });
-    }
+    // The `protect` middleware has already verified the JWT and loaded req.user.
+    // Use the account id as the LiveKit identity (unique) and the account name
+    // as the display name, instead of trusting a username from the query string.
+    // Two users with the same name would otherwise share one identity and
+    // LiveKit would kick the first one out (DUPLICATE_IDENTITY).
+    const { roomId } = req.query;
+    const identity = req.user._id.toString();
+    const username = req.user.name;
 
-    const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    const { roomId, username } = req.query;
-
-    if (!roomId || !username) {
+    if (!roomId) {
       return res.status(400).json({
         success: false,
         message: "Missing required parameters",
@@ -212,8 +209,9 @@ exports.generateToken = async (req, res) => {
 
       const payload = {
         iss: API_KEY,
-        sub: username,
-        jti: `${username}-${Date.now()}`,
+        sub: identity,
+        name: username,
+        jti: `${identity}-${Date.now()}`,
         exp: exp,
         nbf: now,
         video: {
@@ -256,7 +254,8 @@ exports.generateToken = async (req, res) => {
 
         const payload = {
           iss: API_KEY,
-          sub: username,
+          sub: identity,
+          name: username,
           exp: exp,
           nbf: now,
           video: {

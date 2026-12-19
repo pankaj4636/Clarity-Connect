@@ -20,7 +20,7 @@ export default function TestLiveKit() {
       setError(null);
 
       // Get API URL from environment
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001";
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
       const testRoom = "test-room-" + Math.floor(Math.random() * 1000);
       const testUser = "test-user-" + Math.floor(Math.random() * 1000);
 

@@ -217,7 +217,7 @@ export default function Room() {
   ) => {
     try {
       setLoading(true);
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001";
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
       console.log("Fetching LiveKit token from:", apiUrl);
       console.log("Room ID:", room);
@@ -225,7 +225,7 @@ export default function Room() {
 
       // Call the server API
       const response = await fetch(
-        `${apiUrl}/api/room/token?roomId=${room}&username=${username}`,
+        `${apiUrl}/api/room/token?roomId=${encodeURIComponent(room)}`,
         {
           headers: {
             Authorization: `Bearer ${authToken}`,
@@ -265,12 +265,12 @@ export default function Room() {
   const fetchTestToken = async () => {
     try {
       console.log("Trying to fetch test token as fallback");
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001";
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
       const room = String(roomId);
       const username = user?.name || "anonymous";
 
       const response = await fetch(
-        `${apiUrl}/api/room/test-token?roomId=${room}&username=${username}`
+        `${apiUrl}/api/room/test-token?roomId=${encodeURIComponent(room)}&username=${encodeURIComponent(username)}`
       );
 
       if (!response.ok) {
@@ -298,13 +298,9 @@ export default function Room() {
     setConnectionStatus("connected");
     showNotification("Connected to room successfully", "success");
 
-    // Store room reference
-    if (room) {
-      roomRef.current = room;
-
-      // Add event listener for data messages
-      room.on(RoomEvent.DataReceived, handleDataReceived);
-    }
+    // Note: LiveKitRoom calls onConnected with no arguments, so `room` is
+    // always undefined here. The room reference and the DataReceived listener
+    // are set up by <RoomRefCapture /> inside <LiveKitRoom> instead.
 
     // Request camera and microphone permissions
     navigator.mediaDevices
@@ -619,7 +615,7 @@ export default function Room() {
   // Modified confirmLeave for safer host leaving process with notification to other participants
   const confirmLeave = async () => {
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001";
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
       // Set termination in progress flag
       setIsTerminatingRoom(true);
@@ -664,7 +660,7 @@ export default function Room() {
 
       // Then end the room on the server
       try {
-        await fetch(`${apiUrl}/api/room/end?roomId=${roomId}`, {
+        await fetch(`${apiUrl}/api/room/end?roomId=${encodeURIComponent(String(roomId))}`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${localStorage.getItem("token")}`,
@@ -1358,6 +1354,12 @@ export default function Room() {
             {/* Connection state toast */}
             <ConnectionStateToast />
 
+            {/* LiveKitRoom's onConnected passes no arguments, so grab the room from context */}
+            <RoomRefCapture
+              roomRef={roomRef}
+              onDataReceived={handleDataReceived}
+            />
+
             {/* Add Multilingual Support Component */}
             <RoomWrapper />
           </LiveKitRoom>
@@ -1643,6 +1645,28 @@ class ErrorBoundary extends React.Component<
 
     return this.props.children;
   }
+}
+
+// Stores the LiveKit room in the parent's ref and listens for data messages
+function RoomRefCapture({
+  roomRef,
+  onDataReceived,
+}: {
+  roomRef: React.MutableRefObject<RoomType | null>;
+  onDataReceived: (payload: Uint8Array, participant?: any, kind?: any) => void;
+}) {
+  const room = useRoomContext();
+
+  useEffect(() => {
+    if (!room) return;
+    roomRef.current = room;
+    room.on(RoomEvent.DataReceived, onDataReceived);
+    return () => {
+      room.off(RoomEvent.DataReceived, onDataReceived);
+    };
+  }, [room, roomRef, onDataReceived]);
+
+  return null;
 }
 
 // New component to access Room context within the LiveKitRoom
